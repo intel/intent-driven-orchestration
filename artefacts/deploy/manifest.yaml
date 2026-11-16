@@ -48,14 +48,6 @@ data:
     }
 ---
 apiVersion: v1
-kind: Secret
-metadata:
-  name: plugin-auth-secret
-type: Opaque
-stringData:
-  auth-token: change-me-to-a-long-random-secret
----
-apiVersion: v1
 kind: ConfigMap
 metadata:
   name: planner-queries-configmap
@@ -234,7 +226,16 @@ spec:
           mountPath: /config/
         - name: planner-queries
           mountPath: /queries/
+        - name: plugin-tls
+          mountPath: /plugin-tls
+          readOnly: true
       env:
+        - name: IDO_PLUGIN_TLS_CERT
+          value: /plugin-tls/tls.crt
+        - name: IDO_PLUGIN_TLS_KEY
+          value: /plugin-tls/tls.key
+        - name: IDO_PLUGIN_TLS_CA
+          value: /plugin-tls/ca.crt
         - name: IDO_PLUGIN_AUTH_TOKEN
           valueFrom:
             secretKeyRef:
@@ -256,6 +257,10 @@ spec:
               - key: node-role.kubernetes.io/control-plane
                 operator: Exists
   volumes:
+    - name: plugin-tls
+      secret:
+        secretName: plugin-tls-planner
+        defaultMode: 0444
     - name: planner-config
       configMap:
         name: planner-configmap

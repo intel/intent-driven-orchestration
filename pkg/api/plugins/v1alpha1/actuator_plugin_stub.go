@@ -11,7 +11,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
@@ -82,13 +81,22 @@ func NewActuatorPluginStub(name string, endpoint string, port int, serverEndpoin
 
 // Start starts the grpc server for the actuator plugin stub
 func (s *ActuatorPluginStub) Start() error {
+	authToken, err := getPluginAuthToken()
+	if err != nil {
+		return err
+	}
+	s.authToken = authToken
+	tlsCredentials, err := pluginTLSCredentials()
+	if err != nil {
+		return err
+	}
 	sock, err := net.Listen("tcp", fmt.Sprintf(":%d", s.port))
 	if err != nil {
 		return err
 	}
 
 	s.wg.Add(1)
-	s.server = grpc.NewServer([]grpc.ServerOption{}...)
+	s.server = grpc.NewServer(grpc.Creds(tlsCredentials))
 	protobufs.RegisterActuatorPluginServer(s.server, s)
 
 	go func() {
@@ -104,7 +112,7 @@ func (s *ActuatorPluginStub) Start() error {
 	err = wait.PollUntilContextTimeout(context.Background(), 1*time.Second, 10*time.Second, true, func(_ context.Context) (bool, error) {
 		var conn *grpc.ClientConn
 		// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-		conn, lastDialErr = grpc.Dial(fmt.Sprintf("%s:%d", s.endpoint, s.port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, lastDialErr = grpc.Dial(fmt.Sprintf("%s:%d", s.endpoint, s.port), grpc.WithTransportCredentials(tlsCredentials))
 		if lastDialErr != nil {
 			// nolint:nilerr
 			return false, nil
@@ -143,11 +151,13 @@ func (s *ActuatorPluginStub) Stop() error {
 // Register registers the actuator plugin for the given name with ido controller.
 func (s *ActuatorPluginStub) Register() error {
 	klog.Infof("Actuator %s: performing plugin registration at %s:%d.", s.name, s.pluginManagerEndpoint, s.pluginManagerPort)
-	authToken, err := getPluginAuthToken()
+	if s.authToken == "" {
+		return errMissingPluginAuthToken
+	}
+	tlsCredentials, err := pluginTLSCredentials()
 	if err != nil {
 		return err
 	}
-	s.authToken = authToken
 	if s.port <= 0 || s.port > 65535 || s.pluginManagerPort <= 0 || s.pluginManagerPort > 65535 {
 		return fmt.Errorf("failed. Both ports need to be in a valid range: %d - %d", s.port, s.pluginManagerPort)
 	}
@@ -157,7 +167,7 @@ func (s *ActuatorPluginStub) Register() error {
 	conn, err := grpc.DialContext(
 		ctx,
 		fmt.Sprintf("%s:%d", s.pluginManagerEndpoint, s.pluginManagerPort),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(tlsCredentials),
 		grpc.WithBlock(),
 		grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(s.authToken)),
 	)
@@ -171,7 +181,7 @@ func (s *ActuatorPluginStub) Register() error {
 		conn, err = grpc.DialContext(
 			ctx,
 			fmt.Sprintf("%s:%d", s.pluginManagerEndpoint, s.pluginManagerPort),
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithTransportCredentials(tlsCredentials),
 			grpc.WithBlock(),
 			grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(s.authToken)),
 		)
@@ -193,7 +203,7 @@ func (s *ActuatorPluginStub) Register() error {
 			SupportedVersions: s.version,
 		},
 	}
-	resp, err := client.Register(context.Background(), &req)
+	resp, err := client.Register(ctx, &req)
 	if err == nil && resp.Error != "" {
 		return fmt.Errorf("server side registration error: %s", resp.Error)
 	}

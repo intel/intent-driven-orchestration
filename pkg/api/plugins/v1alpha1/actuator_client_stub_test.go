@@ -27,7 +27,7 @@ func TestGetNextStateResponse(t *testing.T) {
 	vSet.utilities = vSet.utilities[:1]
 	vSet.end = vSet.end[:1]
 	response.Actions = []*protobufs.Action{vSetGrpc.actions[0], vSetGrpc.actions[1]}
-	response.States = vSetGrpc.end
+	response.States = []*protobufs.State{vSetGrpc.end[0], vSetGrpc.end[0]}
 	response.Utilities = vSetGrpc.utilities
 	e, u, a := getNextStateResponse(&response, "allowed-action")
 	assert.Equal(t, vSet.end, e)

@@ -12,3 +12,5 @@ coverage.html
 *.test
 *.profile
 *.cpuprofile
+# Generated plugin credentials and CA private key.
+private-plugin-secrets/

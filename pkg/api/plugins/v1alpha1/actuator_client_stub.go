@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -10,7 +11,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"k8s.io/klog/v2"
 
@@ -35,10 +35,16 @@ type ActuatorClientStub struct {
 func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int, authToken string) (*ActuatorClientStub, error) {
 	klog.V(2).Infof("Connecting to plugin endpoint: %s.", pInfo.Endpoint)
 
+	tlsCredentials, err := pluginTLSCredentials()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(numberOfRetries+1)*5*time.Second)
+	defer cancel()
 	// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-	conn, err := grpc.Dial(
+	conn, err := grpc.DialContext(ctx,
 		pInfo.Endpoint,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(tlsCredentials),
 		grpc.WithBlock(),
 		grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(authToken)),
 		grpc.WithStreamInterceptor(pluginAuthStreamClientInterceptor(authToken)),
@@ -50,9 +56,9 @@ func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int, aut
 	for retries > 0 && err != nil && (conn == nil || conn.GetState() != connectivity.Ready) {
 		time.Sleep(5 * time.Second) // TODO: make configurable.
 		// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-		conn, err = grpc.Dial(
+		conn, err = grpc.DialContext(ctx,
 			pInfo.Endpoint,
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithTransportCredentials(tlsCredentials),
 			grpc.WithBlock(),
 			grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(authToken)),
 			grpc.WithStreamInterceptor(pluginAuthStreamClientInterceptor(authToken)),
@@ -183,76 +189,44 @@ func toGrpcActions(actions []planner.Action) []*protobufs.Action {
 // getNextStateResponse unpacks the given nextState response and returns only actions owned by the registered plugin.
 func getNextStateResponse(r *protobufs.NextStateResponse, allowedActionName string) ([]common.State, []float64, []planner.Action) {
 	var states []common.State
-	for _, v := range r.States {
-		s := common.State{
-			Intent: common.Intent{
-				Key:        v.Intent.Key,
-				Priority:   v.Intent.Priority,
-				TargetKey:  v.Intent.TargetKey,
-				TargetKind: v.Intent.TargetKind,
-				Objectives: v.Intent.Objectives,
-			},
-			CurrentPods: make(map[string]common.PodState),
-			CurrentData: make(map[string]map[string]float64),
-			Resources:   make(map[string]int64),
-			Annotations: make(map[string]string),
+	var utilities []float64
+	var actions []planner.Action
+	if r == nil || len(r.States) != len(r.Utilities) || len(r.States) != len(r.Actions) {
+		return nil, nil, nil
+	}
+	for i, action := range r.Actions {
+		state := r.States[i]
+		if action == nil || action.Name != allowedActionName || action.Properties == nil || state == nil || state.Intent == nil || math.IsNaN(r.Utilities[i]) || math.IsInf(r.Utilities[i], 0) {
+			continue
 		}
-		for kp, vp := range v.CurrentPods {
-			s.CurrentPods[kp] = common.PodState{
-				Availability: vp.Availability,
-				NodeName:     vp.NodeName,
-				State:        vp.State,
-				QoSClass:     vp.QosClass,
+		valid := true
+		for _, pod := range state.CurrentPods {
+			if pod == nil {
+				valid = false
 			}
 		}
-		for kd, vd := range v.CurrentData {
-			s.CurrentData[kd] = vd.Data
+		for _, data := range state.CurrentData {
+			if data == nil {
+				valid = false
+			}
 		}
-		for kd, vd := range v.Resources {
-			s.Resources[kd] = vd
-		}
-		for kd, vd := range v.Annotations {
-			s.Annotations[kd] = vd
-		}
-		states = append(states, s)
-	}
-	var a []planner.Action
-	for idx, v := range r.Actions {
-		if v.Name != allowedActionName {
-			klog.Warningf("Ignoring unexpected action %q from plugin %q", v.Name, allowedActionName)
+		if !valid {
 			continue
 		}
-		if idx >= len(r.Utilities) || idx >= len(states) {
-			klog.Warningf("Ignoring malformed response from plugin %q due to inconsistent response lengths", allowedActionName)
-			break
-		}
-		var p interface{}
-		if v.Properties.Type == protobufs.PropertyType_INT_PROPERTY {
-			p = v.Properties.IntProperties
-		} else {
-			p = v.Properties.StrProperties
-		}
-		a = append(a, planner.Action{
-			Name:       v.Name,
-			Properties: p,
-		})
-	}
-	if len(a) == len(r.Actions) {
-		return states, r.Utilities, a
-	}
-	filteredStates := make([]common.State, 0, len(a))
-	filteredUtilities := make([]float64, 0, len(a))
-	for idx, v := range r.Actions {
-		if v.Name != allowedActionName {
+		var properties interface{}
+		switch action.Properties.Type {
+		case protobufs.PropertyType_INT_PROPERTY:
+			properties = action.Properties.IntProperties
+		case protobufs.PropertyType_STRING_PROPERTY:
+			properties = action.Properties.StrProperties
+		default:
 			continue
 		}
-		if idx >= len(states) || idx >= len(r.Utilities) {
-			break
-		}
-		filteredStates = append(filteredStates, states[idx])
-		filteredUtilities = append(filteredUtilities, r.Utilities[idx])
+		states = append(states, *toState(state))
+		utilities = append(utilities, r.Utilities[i])
+		actions = append(actions, planner.Action{Name: action.Name, Properties: properties})
 	}
-	return filteredStates, filteredUtilities, a
+	return states, utilities, actions
 }
 
 // getPerformRequest create a new grpc request for the perform function

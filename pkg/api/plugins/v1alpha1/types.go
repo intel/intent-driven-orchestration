@@ -2,8 +2,10 @@ package plugins
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,7 +41,7 @@ type PInfo struct {
 
 func getPluginAuthToken() (string, error) {
 	token := os.Getenv(pluginAuthTokenEnvVar)
-	if token == "" {
+	if strings.TrimSpace(token) == "" || token == "change-me-to-a-long-random-secret" {
 		return "", errMissingPluginAuthToken
 	}
 	return token, nil
@@ -61,11 +63,11 @@ func pluginAuthStreamClientInterceptor(token string) grpc.StreamClientIntercepto
 
 func requirePluginAuth(ctx context.Context, expectedToken string) error {
 	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return status.Error(codes.Unauthenticated, "missing metadata")
+	if !ok || expectedToken == "" {
+		return status.Error(codes.Unauthenticated, "missing authentication")
 	}
 	values := md.Get(pluginAuthMetadataKey)
-	if len(values) != 1 || values[0] != expectedToken {
+	if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(expectedToken)) != 1 {
 		return status.Error(codes.Unauthenticated, "invalid plugin authentication token")
 	}
 	return nil

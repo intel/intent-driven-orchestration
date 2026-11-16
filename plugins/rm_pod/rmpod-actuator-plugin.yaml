@@ -47,15 +47,28 @@ spec:
           memory: "512Mi"
           cpu: "500m"
       env:
+        - name: IDO_PLUGIN_TLS_CERT
+          value: /plugin-tls/tls.crt
+        - name: IDO_PLUGIN_TLS_KEY
+          value: /plugin-tls/tls.key
+        - name: IDO_PLUGIN_TLS_CA
+          value: /plugin-tls/ca.crt
         - name: IDO_PLUGIN_AUTH_TOKEN
           valueFrom:
             secretKeyRef:
               name: plugin-auth-secret
               key: auth-token
       volumeMounts:
+        - name: plugin-tls
+          mountPath: /plugin-tls
+          readOnly: true
         - name: rmpod-configmap-volume
           mountPath: /config/
   volumes:
+    - name: plugin-tls
+      secret:
+        secretName: plugin-tls-rmpod-actuator
+        defaultMode: 0444
     - name: rmpod-configmap-volume
       configMap:
         name: rmpod-configmap
