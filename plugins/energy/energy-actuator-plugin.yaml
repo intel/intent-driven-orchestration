@@ -24,6 +24,7 @@ kind: Pod
 metadata:
   name: energy-actuator
   labels:
+    ido.intel.com/mongo-client: "true"
     name: energy-actuator
 spec:
   serviceAccountName: planner-service-account
@@ -59,7 +60,10 @@ spec:
       env:
         # Needed for the analytics python script.
         - name: MONGO_URL
-          value: "mongodb://planner-mongodb-service:27017/"
+          valueFrom:
+            secretKeyRef:
+              name: mongo-auth-secret
+              key: MONGO_URL
         - name: MPLCONFIGDIR
           value: /var/tmp
   volumes:

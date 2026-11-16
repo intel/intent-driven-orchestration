@@ -19,6 +19,7 @@ kind: Pod
 metadata:
   name: rmpod-actuator
   labels:
+    ido.intel.com/mongo-client: "true"
     name: rmpod-actuator
 spec:
   serviceAccountName: planner-service-account
@@ -26,6 +27,9 @@ spec:
     - name: rmpod-actuator
       image: 127.0.0.1:5000/rmpod:0.4.0
       imagePullPolicy: Always
+      envFrom:
+        - secretRef:
+            name: mongo-auth-secret
       args: [ "-config", "/config/defaults.json" ]
       ports:
         - containerPort: 33334

@@ -1,3 +1,5 @@
+# Generated deployment credentials.
+private-mongo-secrets.yaml
 _attic/
 vendor/
 bin/
