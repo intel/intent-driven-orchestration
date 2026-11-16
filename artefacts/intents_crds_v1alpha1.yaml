@@ -27,8 +27,9 @@ spec:
                         - ReplicaSet
                       default: Deployment
                     name:
-                      description: 'Name of the owner.'
+                      description: 'Name of the owner in the Intent namespace. A legacy namespace/name reference must use the same namespace as the Intent.'
                       type: string
+                      minLength: 1
                   required:
                     - name
                 priority:

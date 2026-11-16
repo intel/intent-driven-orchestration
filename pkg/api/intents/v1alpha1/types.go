@@ -29,6 +29,8 @@ type IntentSpec struct {
 // TargetRef represent the data needed to find the related object.
 type TargetRef struct {
 	Kind string `json:"kind"`
+	// Name identifies a workload in the Intent namespace. A legacy namespace/name
+	// reference is accepted only when its namespace matches the Intent namespace.
 	Name string `json:"name"`
 }
 

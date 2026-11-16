@@ -138,6 +138,15 @@ func (mon *IntentMonitor) processIntent(key string) error {
 		return err
 	}
 
+	targetKey, err := resolveTarget(intent.Namespace, intent.Spec.TargetRef.Name)
+	if err != nil {
+		klog.Warningf("Rejecting Intent %s: %v", key, err)
+		// Remove any previously accepted version so an invalid update cannot keep
+		// an old target active in the controller.
+		mon.update <- common.Intent{Key: key, Priority: -1}
+		return nil
+	}
+
 	// easier to work with a map in the planner later on.
 	objectivesMap := make(map[string]float64)
 	tolerationsMap := make(map[string]float64)
@@ -154,7 +163,7 @@ func (mon *IntentMonitor) processIntent(key string) error {
 	updateObject := common.Intent{
 		Key:             key,
 		Priority:        intent.Spec.Priority,
-		TargetKey:       intent.Spec.TargetRef.Name,
+		TargetKey:       targetKey,
 		TargetKind:      intent.Spec.TargetRef.Kind,
 		ActivelyManaged: intent.Spec.ActivelyManaged,
 		Objectives:      objectivesMap,
