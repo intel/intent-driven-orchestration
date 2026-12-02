@@ -4,13 +4,15 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strconv"
 	"time"
 
 	protobufs "github.com/intel/intent-driven-orchestration/pkg/api/plugins/v1alpha1/protobufs"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
@@ -33,13 +35,29 @@ func NewPluginManagerServer(actuators []actuators.Actuator, endpoint string, por
 }
 
 // Register registration callback triggered when the server received a new register rpc call from a plugin
-func (pm *PluginManagerServer) Register(_ context.Context, r *protobufs.RegisterRequest) (*protobufs.RegistrationStatusResponse, error) {
-	klog.Infof("Received plugin registration for plugin name: %s with endpoint: %s.", r.PInfo.Name, r.PInfo.Endpoint)
+func (pm *PluginManagerServer) Register(ctx context.Context, r *protobufs.RegisterRequest) (*protobufs.RegistrationStatusResponse, error) {
 	resp := &protobufs.RegistrationStatusResponse{
 		PluginRegistered: false,
 		Error:            "",
 	}
 
+	if err := requirePluginAuth(ctx, pm.authToken); err != nil {
+		return resp, err
+	}
+
+	if r == nil || r.PInfo == nil || r.PInfo.Name == "" || r.PInfo.Type != protobufs.PluginType_ACTUATOR {
+		return resp, status.Error(codes.InvalidArgument, "missing or invalid plugin information")
+	}
+	host, portText, err := net.SplitHostPort(r.PInfo.Endpoint)
+	port, portErr := strconv.Atoi(portText)
+	if err != nil || portErr != nil || host == "" || port < 1 || port > 65535 {
+		return resp, status.Error(codes.InvalidArgument, "invalid callback endpoint")
+	}
+	for _, actuator := range pm.actuators {
+		if actuator.Name() == r.PInfo.Name {
+			return resp, status.Error(codes.AlreadyExists, "plugin name belongs to a built-in actuator")
+		}
+	}
 	if r.PInfo.SupportedVersions != pluginVersion {
 		resp.Error = fmt.Sprintf("Unsupported plugin version: %s.", r.PInfo.SupportedVersions)
 		return resp, nil
@@ -50,12 +68,17 @@ func (pm *PluginManagerServer) Register(_ context.Context, r *protobufs.Register
 	_, ok = pm.registeredPlugins[r.PInfo.Name]
 	pm.mu.Unlock()
 	if !ok {
-		aClientStub, err := newActuatorClientStub(r.PInfo, pm.retries)
+		aClientStub, err := newActuatorClientStub(r.PInfo, pm.retries, pm.authToken)
 		if err != nil {
 			resp.Error = fmt.Sprintf("Actuator Client Stub Error: %s.", err)
 			return resp, nil
 		}
 		pm.mu.Lock()
+		if _, exists := pm.registeredPlugins[r.PInfo.Name]; exists {
+			pm.mu.Unlock()
+			aClientStub.stop()
+			return resp, status.Error(codes.AlreadyExists, "plugin is already registered")
+		}
 		pm.registeredPlugins[r.PInfo.Name] = aClientStub
 		pm.mu.Unlock()
 		resp.PluginRegistered = true
@@ -108,13 +131,23 @@ func (pm *PluginManagerServer) Iter(f func(a actuators.Actuator)) {
 
 // Start starts the grpc server for the actuator
 func (pm *PluginManagerServer) Start() error {
+	authToken, err := getPluginAuthToken()
+	if err != nil {
+		return err
+	}
+	pm.authToken = authToken
+	tlsCredentials, err := pluginTLSCredentials()
+	if err != nil {
+		return err
+	}
+
 	sock, err := net.Listen("tcp", fmt.Sprintf(":%d", pm.port))
 	if err != nil {
 		return err
 	}
 
 	pm.wg.Add(1)
-	pm.server = grpc.NewServer([]grpc.ServerOption{}...)
+	pm.server = grpc.NewServer(grpc.Creds(tlsCredentials))
 	protobufs.RegisterRegistrationServer(pm.server, pm)
 
 	go func() {
@@ -129,7 +162,7 @@ func (pm *PluginManagerServer) Start() error {
 	err = wait.PollUntilContextTimeout(context.Background(), 1*time.Second, 10*time.Second, true, func(_ context.Context) (bool, error) { // TODO: make configurable.
 		var conn *grpc.ClientConn
 		// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-		conn, lastDialErr = grpc.Dial(fmt.Sprintf("localhost:%d", pm.port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, lastDialErr = grpc.Dial(fmt.Sprintf("localhost:%d", pm.port), grpc.WithTransportCredentials(tlsCredentials))
 		if lastDialErr != nil {
 			// nolint:nilerr
 			return false, nil

@@ -52,11 +52,25 @@ spec:
           memory: "512Mi"
           cpu: "500m"
       volumeMounts:
+        - name: plugin-tls
+          mountPath: /plugin-tls
+          readOnly: true
         - name: matplotlib-tmp
           mountPath: /var/tmp
         - name: scaleout-configmap-volume
           mountPath: /config/
       env:
+        - name: IDO_PLUGIN_TLS_CERT
+          value: /plugin-tls/tls.crt
+        - name: IDO_PLUGIN_TLS_KEY
+          value: /plugin-tls/tls.key
+        - name: IDO_PLUGIN_TLS_CA
+          value: /plugin-tls/ca.crt
+        - name: IDO_PLUGIN_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: plugin-auth-secret
+              key: auth-token
         # Needed for the analytics python script.
         - name: MONGO_URL
           valueFrom:
@@ -66,6 +80,10 @@ spec:
         - name: MPLCONFIGDIR
           value: /var/tmp
   volumes:
+    - name: plugin-tls
+      secret:
+        secretName: plugin-tls-scaleout-actuator
+        defaultMode: 0444
     - name: matplotlib-tmp
       emptyDir:
         sizeLimit: 100Mi
