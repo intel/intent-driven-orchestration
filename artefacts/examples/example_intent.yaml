@@ -5,7 +5,7 @@ metadata:
 spec:
   targetRef:
     kind: "Deployment"
-    name: "default/function-deployment"
+    name: "function-deployment"
   objectives:
     - name: my-function-p95compliance
       value: 4

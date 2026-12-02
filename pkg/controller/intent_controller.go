@@ -2,6 +2,7 @@ package controller
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,8 +157,16 @@ func (c *IntentController) worker(id int, tasks <-chan string) {
 			continue
 		}
 		c.intentsLock.Lock()
-		current := getCurrentState(c.cfg.Controller, c.clientSet, c.podInformer, c.intents[key], c.podErrors, c.profiles)
-		desired := getDesiredState(c.intents[key])
+		intent, exists := c.intents[key]
+		namespace, _, qualified := strings.Cut(intent.Key, "/")
+		targetKey, err := resolveTarget(namespace, intent.TargetKey)
+		if !exists || !qualified || err != nil || targetKey != intent.TargetKey {
+			c.intentsLock.Unlock()
+			klog.Warningf("Ignoring missing or invalid Intent %s", key)
+			continue
+		}
+		current := getCurrentState(c.cfg.Controller, c.clientSet, c.podInformer, intent, c.podErrors, c.profiles)
+		desired := getDesiredState(intent)
 		c.intentsLock.Unlock()
 		plan := planner.CreatePlan(current, desired, c.profiles)
 		klog.Infof("Planner output for %s was: %v", key, plan)

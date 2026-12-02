@@ -15,7 +15,8 @@ func init() {
 // Tests for success.
 
 // TestDoQueryForSuccess tests for success.
-func TestDoQueryForSuccess(_ *testing.T) {
+func TestDoQueryForSuccess(t *testing.T) {
+	t.Setenv(allowedKPIEndpointsEnv, "http://prometheus:9090/api/v1/query")
 	responseBody := "{\"data\": {\"result\": [{\"value\": [1645019125.000, \"1.23456780\"]}]}}"
 	MockResponse(responseBody, 200)
 	prof := common.Profile{
@@ -23,7 +24,7 @@ func TestDoQueryForSuccess(_ *testing.T) {
 		ProfileType: 0,
 		Query:       "histogram_quantile(0.99,sum(irate(my_p99_bucket_metric[30s]))",
 		External:    true,
-		Address:     "127.0.0.1",
+		Address:     "http://prometheus:9090/api/v1/query",
 	}
 	objective := common.Intent{
 		Key:        "default/my-objective",

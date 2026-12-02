@@ -5,6 +5,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/intel/intent-driven-orchestration/internal/testutil"
+
 	"github.com/intel/intent-driven-orchestration/pkg/controller"
 	pluginsHelper "github.com/intel/intent-driven-orchestration/plugins"
 
@@ -104,6 +106,8 @@ func executeBenchmark(b *testing.B, planner *astar.APlanner) {
 
 // BenchmarkAStarGrpcCreatePlan benchmarks the planner including grpc actuator.
 func BenchmarkAStarGrpcCreatePlan(b *testing.B) {
+	b.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(b)
 	cfg := common.Config{}
 	cfg.Planner.AStar.MaxCandidates = 10
 	cfg.Planner.AStar.MaxStates = 5000
@@ -128,6 +132,8 @@ func BenchmarkAStarGrpcCreatePlan(b *testing.B) {
 
 // BenchmarkAStarCreatePlan benchmarks the planner including actuators.
 func BenchmarkAStarCreatePlan(b *testing.B) {
+	b.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(b)
 	cfg := common.Config{}
 	cfg.Planner.AStar.MaxCandidates = 10
 	cfg.Planner.AStar.MaxStates = 5000
@@ -154,6 +160,8 @@ func BenchmarkAStarCreatePlan(b *testing.B) {
 
 // TestAStarGrpcCreatePlan test the planner including grpc actuator.
 func TestAStarGrpcCreatePlan(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	cfg := common.Config{}
 	cfg.Planner.AStar.MaxCandidates = 10
 	cfg.Planner.AStar.MaxStates = 5000
@@ -185,6 +193,8 @@ func TestAStarGrpcCreatePlan(t *testing.T) {
 
 // TestAStarCreatePlan tests the planner including actuators.
 func TestAStarCreatePlan(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	cfg := common.Config{}
 	cfg.Planner.AStar.MaxCandidates = 10
 	cfg.Planner.AStar.MaxStates = 5000

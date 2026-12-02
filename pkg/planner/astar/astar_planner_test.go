@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/intel/intent-driven-orchestration/internal/testutil"
 )
 
 // waitGroup is a silly way to make sure we don't have race conditions in our test code.
@@ -370,12 +372,12 @@ func (f *aStarPlannerFixture) newTestPlannerGrpc(enableOpportunistic bool) *APla
 func newTestActuatorsGrpc(f *aStarPlannerFixture) []*plugins.ActuatorPluginStub {
 	channel := f.triggerUpdate()
 
-	setResource, err := createPlugin("set_res_alloc", 3340, newResourceAction(channel), 33333)
+	setResource, err := createPlugin("set_resources", 3340, newResourceAction(channel), 33333)
 	if err != nil {
 		klog.Errorf("Cannot create set resource plugin over grpc")
 		return []*plugins.ActuatorPluginStub{}
 	}
-	scale, err := createPlugin("scale_out", 3339, newScaleAction(channel), 33333)
+	scale, err := createPlugin("set_replicas", 3339, newScaleAction(channel), 33333)
 	if err != nil {
 		klog.Errorf("Cannot create scale plugin over grpc")
 		return []*plugins.ActuatorPluginStub{}
@@ -433,14 +435,18 @@ func getPlannerTestCases(enableOpportunistic bool) []testCaseData {
 // Tests for success.
 
 // TestGetNodeForStateForSuccess tests for sanity.
-func TestGetNodeForStateForSuccess(_ *testing.T) {
+func TestGetNodeForStateForSuccess(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	sg := newStateGraph()
 	s0 := common.State{}
 	getNodeForState(*sg, s0)
 }
 
 // TestCreatePlanForSuccess tests for success.
-func TestCreatePlanForSuccess(_ *testing.T) {
+func TestCreatePlanForSuccess(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newAStarPlannerFixture()
 	start := common.State{
 		Intent: common.Intent{
@@ -475,7 +481,9 @@ func TestCreatePlanForSuccess(_ *testing.T) {
 }
 
 // TestExecutePlanForSuccess tests for success.
-func TestExecutePlanForSuccess(_ *testing.T) {
+func TestExecutePlanForSuccess(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newAStarPlannerFixture()
 	state := common.State{Intent: common.Intent{
 		Key:        "foo",
@@ -491,7 +499,9 @@ func TestExecutePlanForSuccess(_ *testing.T) {
 }
 
 // TestTriggerEffectForSuccess tests for success.
-func TestTriggerEffectForSuccess(_ *testing.T) {
+func TestTriggerEffectForSuccess(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newAStarPlannerFixture()
 	state := common.State{Intent: common.Intent{
 		Key:        "foo",
@@ -514,6 +524,8 @@ func TestTriggerEffectForSuccess(_ *testing.T) {
 
 // TestGetNodeForStateForSanity tests for sanity.
 func TestGetNodeForStateForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	sg := newStateGraph()
 	state0 := common.State{Intent: common.Intent{
 		Key:        "foo",
@@ -561,6 +573,8 @@ func TestGetNodeForStateForSanity(t *testing.T) {
 
 // TestCreatePlanForSuccess tests for sanity.
 func TestCreatePlanForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	testCases := getPlannerTestCases(false)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -628,6 +642,8 @@ func TestCreatePlanForSanity(t *testing.T) {
 
 // TestShortCutForSanity tests for sanity.
 func TestShortCutForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	testCases := getPlannerTestCases(false)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -673,6 +689,8 @@ func TestShortCutForSanity(t *testing.T) {
 
 // TestOpportunisticPlannerForSanity tests for sanity
 func TestOpportunisticPlannerForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	testCases := getPlannerTestCases(true)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -722,6 +740,8 @@ func TestOpportunisticPlannerForSanity(t *testing.T) {
 
 // TestFaultyActuatorForSanity tests for sanity
 func TestFaultyActuatorForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newAStarPlannerFixture()
 	channel := f.triggerUpdate()
 	faulty := newFaultyAction(channel)
@@ -751,6 +771,8 @@ func TestFaultyActuatorForSanity(t *testing.T) {
 
 // TestFaultyActuatorForSanity tests for sanity
 func TestFaultyActuatorOverGrpcForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newAStarPlannerFixture()
 	channel := f.triggerUpdate()
 	faulty := newFaultyAction(channel)
@@ -763,7 +785,7 @@ func TestFaultyActuatorOverGrpcForSanity(t *testing.T) {
 	aPlanner := NewAPlanner(actuatorList, cfg)
 	defer aPlanner.Stop()
 
-	faultyStub, err := createPlugin("faulty", 3338, faulty, 33337)
+	faultyStub, err := createPlugin("dawdle", 3338, faulty, 33337)
 	if err != nil {
 		klog.Errorf("Cannot create faulty plugin over grpc")
 	}
@@ -791,6 +813,8 @@ func TestFaultyActuatorOverGrpcForSanity(t *testing.T) {
 
 // BenchmarkCreatePlan benchmarks the planner.
 func BenchmarkCreatePlan(b *testing.B) {
+	b.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(b)
 	f := newAStarPlannerFixture()
 	start := common.State{
 		Intent: common.Intent{
@@ -829,6 +853,8 @@ func BenchmarkCreatePlan(b *testing.B) {
 
 // TestExecutePlanForSanity tests for sanity.
 func TestExecutePlanForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	testCases := getPlannerTestCases(false)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -865,6 +891,8 @@ func TestExecutePlanForSanity(t *testing.T) {
 
 // TestTriggerEffectForSanity tests for sanity.
 func TestTriggerEffectForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	testCases := getPlannerTestCases(false)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
