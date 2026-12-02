@@ -30,9 +30,7 @@ type httpClient interface {
 
 // init makes sure we use the "real" http client when not testing.
 func init() {
-	Client = &http.Client{
-		Timeout: 5 * time.Second,
-	}
+	Client = newTelemetryClient()
 }
 
 // getFloat returns a float64 from that weird Prometheus string.
@@ -71,6 +69,10 @@ func doQuery(profile common.Profile, objective common.Intent) float64 {
 	}()
 	var query string
 	if profile.External {
+		if err := validateKPIEndpoint(profile.Address); err != nil {
+			klog.Warningf("Rejecting KPI endpoint for profile %s: %v", profile.Key, err)
+			return -1.0
+		}
 		query = profile.Query
 	} else {
 		if !strings.Contains(objective.TargetKey, "/") && strings.Count(objective.TargetKey, "/") != 1 {
@@ -91,6 +93,7 @@ func doQuery(profile common.Profile, objective common.Intent) float64 {
 		klog.Errorf("Could not perform request: %s", err)
 		return -1.0
 	}
+	defer response.Body.Close()
 	if response.StatusCode == 200 {
 		body, err := io.ReadAll(response.Body)
 		if err != nil {
