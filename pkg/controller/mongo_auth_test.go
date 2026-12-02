@@ -54,7 +54,11 @@ func TestMongoAuthenticationIntegration(t *testing.T) {
 	if tracer.client == nil {
 		t.Fatal("authenticated knowledge-base connection failed")
 	}
-	defer tracer.client.Disconnect(context.Background())
+	defer func() {
+		if err := tracer.client.Disconnect(context.Background()); err != nil {
+			t.Errorf("disconnect authenticated client: %v", err)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	modelName := fmt.Sprintf("psirt-regression-%d", time.Now().UnixNano())
@@ -63,7 +67,11 @@ func TestMongoAuthenticationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal("authenticated model write failed")
 	}
-	defer collection.DeleteMany(context.Background(), bson.M{"name": modelName})
+	defer func() {
+		if _, err := collection.DeleteMany(context.Background(), bson.M{"name": modelName}); err != nil {
+			t.Errorf("remove integration test model: %v", err)
+		}
+	}()
 	effect, err := tracer.GetEffect(modelName, "test", "test", 1, func() interface{} {
 		return &struct {
 			Value int `json:"value"`
@@ -86,7 +94,11 @@ func TestMongoAuthenticationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer anonymous.Disconnect(context.Background())
+	defer func() {
+		if err := anonymous.Disconnect(context.Background()); err != nil {
+			t.Errorf("disconnect anonymous client: %v", err)
+		}
+	}()
 	for _, operation := range []func() error{
 		func() error {
 			_, err := anonymous.Database("intents").Collection("effects").InsertOne(ctx, bson.M{"name": modelName, "static": true})
@@ -110,7 +122,11 @@ func TestMongoAuthenticationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer wrong.Disconnect(context.Background())
+	defer func() {
+		if err := wrong.Disconnect(context.Background()); err != nil {
+			t.Errorf("disconnect incorrect-password client: %v", err)
+		}
+	}()
 	if err := wrong.Ping(ctx, nil); err == nil {
 		t.Fatal("incorrect password authenticated")
 	}
