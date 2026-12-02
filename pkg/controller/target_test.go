@@ -44,7 +44,7 @@ func TestIntentTargetNamespace(t *testing.T) {
 	}
 }
 
-func TestWorkerRejectsCrossNamespaceAndDeletedIntents(t *testing.T) {
+func TestWorkerRejectsCrossNamespaceAndDeletedIntents(_ *testing.T) {
 	// The client and planner are deliberately unusable: rejected work must not
 	// read workload state, query telemetry, or construct/execute a plan.
 	c := &IntentController{intents: map[string]common.Intent{

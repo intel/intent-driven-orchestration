@@ -125,7 +125,7 @@ func (mon *IntentMonitor) processIntent(key string) error {
 	namespace, name, err := cache.SplitMetaNamespaceKey(key)
 	if err != nil {
 		runtime.HandleError(fmt.Errorf("invalid resource key: '%s'", key))
-		//lint:ignore nilerr n.a.
+		//nolint:nilerr // Invalid queue keys cannot succeed on retry.
 		return nil // ignore
 	}
 
