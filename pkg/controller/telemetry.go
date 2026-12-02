@@ -7,17 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"k8s.io/klog/v2"
 )
-
-// init makes sure we use the "real" http client when not testing.
-func init() {
-	Client = &http.Client{
-		Timeout: 5 * time.Second,
-	}
-}
 
 // getHostTelemetry returns (optional) information for a set of hosts.
 func getHostTelemetry(endpoint string, query string, hosts []string, hostLabel string) map[string]float64 {
@@ -33,6 +25,7 @@ func getHostTelemetry(endpoint string, query string, hosts []string, hostLabel s
 		klog.Errorf("Could not perform request.")
 		return ret
 	}
+	defer response.Body.Close()
 	if response.StatusCode == 200 {
 		body, err := io.ReadAll(response.Body)
 		if err != nil {

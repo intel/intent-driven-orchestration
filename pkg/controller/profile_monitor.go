@@ -168,7 +168,11 @@ func (mon *KPIProfileMonitor) processProfile(key string) error {
 		mon.update <- parsedProfile
 	} else {
 		if _, found := profile.Spec.Props["endpoint"]; found && profile.Spec.Query != "" {
-			// FIXME - make sure whatever is put in query is safe, secure & valid (regex maybe?)
+			if err := validateKPIEndpoint(profile.Spec.Props["endpoint"]); err != nil {
+				mon.updateStatus(profile, false, err.Error())
+				mon.update <- common.Profile{Key: key, ProfileType: common.Obsolete, External: true}
+				return nil
+			}
 			parsedProfile = common.Profile{Key: key, ProfileType: common.ProfileTypeFromText(profile.Spec.KPIType), Query: profile.Spec.Query, Minimize: profile.Spec.Minimize, External: true, Address: profile.Spec.Props["endpoint"]}
 			mon.updateStatus(profile, true, "ok")
 			mon.update <- parsedProfile
