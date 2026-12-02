@@ -22,7 +22,7 @@ import (
 // pluginVersion represents a string defining the plugin manager's version.
 const pluginVersion = "v1alpha1"
 
-const pluginAuthTokenEnvVar = "IDO_PLUGIN_AUTH_TOKEN"
+const pluginAuthTokenEnvVar = "IDO_PLUGIN_AUTH_TOKEN" //nolint:gosec // G101: environment-variable name for an operator-supplied token.
 
 const pluginAuthMetadataKey = "x-ido-plugin-auth-token"
 
