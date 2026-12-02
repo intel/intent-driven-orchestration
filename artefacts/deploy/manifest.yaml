@@ -123,6 +123,30 @@ spec:
   containers:
     - name: mongodb
       image: mongo:6
+      args: ["mongod", "--auth", "--bind_ip_all"]
+      env:
+        - name: HOME
+          value: /tmp
+        - name: MONGO_INITDB_ROOT_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mongo-admin-secret
+              key: username
+        - name: MONGO_INITDB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mongo-admin-secret
+              key: password
+        - name: IDO_MONGO_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: mongo-auth-secret
+              key: username
+        - name: IDO_MONGO_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mongo-auth-secret
+              key: password
       ports:
         - containerPort: 27017
       securityContext:
@@ -140,6 +164,11 @@ spec:
           mountPath: /tmp/
         - name: data
           mountPath: /data/db
+        - name: mongo-configdb
+          mountPath: /data/configdb
+        - name: mongo-init
+          mountPath: /docker-entrypoint-initdb.d
+          readOnly: true
       resources:
         limits:
           memory: "4000Mi"
@@ -152,6 +181,11 @@ spec:
       emptyDir:
     - name: data
       emptyDir:
+    - name: mongo-configdb
+      emptyDir:
+    - name: mongo-init
+      configMap:
+        name: mongo-init-configmap
   tolerations:
     - key: node-role.kubernetes.io/master
       operator: Exists
@@ -195,6 +229,7 @@ metadata:
   name: planner
   labels:
     name: planner
+    ido.intel.com/mongo-client: "true"
 spec:
   serviceAccountName: planner-service-account
   containers:
@@ -243,7 +278,10 @@ spec:
               key: auth-token
         # Needed for the analytics python script.
         - name: MONGO_URL
-          value: "mongodb://planner-mongodb-service:27017/"
+          valueFrom:
+            secretKeyRef:
+              name: mongo-auth-secret
+              key: MONGO_URL
   tolerations:
     - key: node-role.kubernetes.io/master
       operator: Exists
@@ -273,3 +311,39 @@ spec:
         items:
           - key: default_queries.json
             path: default_queries.json
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongo-init-configmap
+data:
+  10-create-ido-user.js: |-
+    const username = process.env.IDO_MONGO_USERNAME;
+    const password = process.env.IDO_MONGO_PASSWORD;
+    if (!username || !password) {
+      throw new Error("IDO MongoDB credentials are required");
+    }
+    db.getSiblingDB("intents").createUser({
+      user: username,
+      pwd: password,
+      roles: [{role: "readWrite", db: "intents"}]
+    });
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: planner-mongodb
+spec:
+  podSelector:
+    matchLabels:
+      name: planner-mongodb
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              ido.intel.com/mongo-client: "true"
+      ports:
+        - protocol: TCP
+          port: 27017

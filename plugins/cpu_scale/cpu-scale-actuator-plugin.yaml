@@ -26,6 +26,7 @@ kind: Pod
 metadata:
   name: cpu-scale-actuator
   labels:
+    ido.intel.com/mongo-client: "true"
     name: cpu-scale-actuator
 spec:
   serviceAccountName: planner-service-account
@@ -75,7 +76,10 @@ spec:
               key: auth-token
         # Needed for the analytics python script.
         - name: MONGO_URL
-          value: "mongodb://planner-mongodb-service:27017/"
+          valueFrom:
+            secretKeyRef:
+              name: mongo-auth-secret
+              key: MONGO_URL
         - name: MPLCONFIGDIR
           value: /var/tmp
   volumes:
