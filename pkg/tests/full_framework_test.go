@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/intel/intent-driven-orchestration/internal/testutil"
+
 	"k8s.io/klog/v2"
 
 	"github.com/intel/intent-driven-orchestration/pkg/api/intents/v1alpha1"
@@ -676,6 +678,8 @@ func comparePlans(oldPlanSet []map[string]interface{}, newActions []planner.Acti
 
 // runTrace tries to retrace a single trace.
 func runTrace(env testEnvironment, t *testing.T, callback func([]actuators.Actuator)) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newTestFixture(t)
 	stopChannel := make(chan struct{})
 	defer close(stopChannel)
@@ -723,6 +727,8 @@ func runTrace(env testEnvironment, t *testing.T, callback func([]actuators.Actua
 
 // TestTracesForSanity checks if various set of traces work.
 func TestTracesForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	defaultsConfig, err1 := common.LoadConfig("traces/defaults.json", func() interface{} {
 		return &common.Config{}
 	})

@@ -1,6 +1,17 @@
 
 # Intent Driven Orchestration Planner
 
+## Plugin manager authentication
+
+The plugin manager now requires every actuator plugin to authenticate with a shared token supplied through the `IDO_PLUGIN_AUTH_TOKEN` environment variable. The same token must be present on the planner pod and on every actuator plugin pod.
+
+Registration and planner callbacks also require mutual TLS using a dedicated plugin CA.
+Set `IDO_PLUGIN_TLS_CERT`, `IDO_PLUGIN_TLS_KEY`, and `IDO_PLUGIN_TLS_CA` to the
+certificate, private key, and CA files. Missing credentials fail closed. The shipped
+manifests reference operator-created Secrets and contain no default token. See
+[plugin credential setup](docs/security/plugin-authentication.md)
+before deploying the planner or actuators.
+
 ![planner.png](planner.png)
 
 Today’s container orchestration engine solutions promote a model of requesting a specific quantity of resources (e.g.

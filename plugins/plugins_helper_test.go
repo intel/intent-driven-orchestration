@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/intel/intent-driven-orchestration/internal/testutil"
+
 	plugins "github.com/intel/intent-driven-orchestration/pkg/api/plugins/v1alpha1"
 	"github.com/intel/intent-driven-orchestration/pkg/common"
 	"github.com/intel/intent-driven-orchestration/pkg/planner"
@@ -166,15 +168,17 @@ func (d DummyActuator) Effect(_ *common.State, _ map[string]common.Profile) {
 }
 
 func TestStartActuatorPluginForSuccess(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	var tmp []actuators.Actuator
-	pluginManager := plugins.NewPluginManagerServer(tmp, "localhost", 33350)
+	pluginManager := plugins.NewPluginManagerServer(tmp, "localhost", 43350)
 	err := pluginManager.Start()
 	if err != nil {
 		t.Fatalf("Could not start plugin manager error was: %v", err)
 	}
 
 	actuator := DummyActuator{}
-	exitChannel := StartActuatorPlugin(actuator, "localhost", 3350, "localhost", 33350)
+	exitChannel := StartActuatorPlugin(actuator, "localhost", 43351, "localhost", 43350)
 	if err != nil {
 		t.Errorf("Error should have been nil, was: %v", err)
 	}
