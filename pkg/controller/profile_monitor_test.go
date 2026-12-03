@@ -284,6 +284,7 @@ func TestRunKPIProfileMonitorForSanity(t *testing.T) {
 
 // TestProcessProfileForSanity tests for sanity.
 func TestProcessProfileForSanity(t *testing.T) {
+	t.Setenv(allowedKPIEndpointsEnv, "https://foo:8080")
 	f := newProfileFixture(t)
 
 	// new objective profile.

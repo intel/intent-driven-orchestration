@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
@@ -14,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/intel/intent-driven-orchestration/internal/testutil"
 
 	"k8s.io/klog/v2"
 
@@ -150,7 +154,7 @@ type testFixture struct {
 	tracer           fileTracer
 	actuators        []actuators.Actuator
 	prometheus       prometheusDummy
-	prometheusServer *http.Server
+	prometheusServer *httptest.Server
 	ticker           chan planEvent
 }
 
@@ -188,63 +192,77 @@ func (p *prometheusDummy) updateValues() chan<- prometheusValues {
 }
 
 // serve handles the HTTP requests - mimics a prometheus server.
-func (p *prometheusDummy) serve() *http.Server {
+func (p *prometheusDummy) serve() *httptest.Server {
 	mux := http.NewServeMux()
 	// return KPI related information.
 	mux.HandleFunc("/query", func(w http.ResponseWriter, r *http.Request) {
-		p.valLock.Lock()
+		p.valLock.RLock()
+		defer p.valLock.RUnlock()
 		key := strings.Split(r.URL.Query().Get("query"), "&")[0]
 		_, err := fmt.Fprintf(w, "{\"data\": {\"result\": [{\"value\": [1680347032.000, \"%f\"]}]}}", p.vals[key])
 		if err != nil {
 			return
 		}
-		p.valLock.Unlock()
 	})
 	// returns host based telemetry information - assumes query contains a host and metrics name seperated by @.
 	mux.HandleFunc("/data", func(w http.ResponseWriter, r *http.Request) {
-		p.valLock.Lock()
+		p.valLock.RLock()
+		defer p.valLock.RUnlock()
 		key := strings.Split(r.URL.Query().Get("query"), "&")[0]
 		host := strings.Split(key, "@")[1]
 		_, err := fmt.Fprintf(w, "{\"data\": {\"result\": [{\"metric\": {\"host\": \"%v\"}, \"value\": [1680347032.000, \"%f\"]}]}}", host, p.vals[key])
 		if err != nil {
 			return
 		}
-		p.valLock.Unlock()
 	})
 
-	server := &http.Server{
-		Addr:              ":39090",
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		if err := server.ListenAndServe(); err != http.ErrServerClosed {
-			if strings.Contains(err.Error(), "address already in use") {
-				klog.Errorf("Assigned Port address already in use in here, skipping test: %v", err)
-			} else {
-				klog.Fatalf("Could not serve: %v", err)
-			}
-
-		}
-	}()
-	return server
+	return httptest.NewServer(mux)
 }
 
-// checkPrometheus makes sure the dummy prometheus server can be reached.
-func (f *testFixture) checkPrometheus() {
-	ready := false
-	for i := 0; i < tries; i++ {
-		time.Sleep(time.Millisecond * timeoutInMillis)
-		resp, err := http.Get("http://127.0.0.1:39090/query")
-		if err != nil || resp.Status != "200 OK" {
-			klog.Warningf("Could not reach prometheus: %v - %v.", err, resp.Status)
-		} else {
-			ready = true
-			break
-		}
+// startPrometheus gives each trace its own server and matching endpoint config.
+func (f *testFixture) startPrometheus(cfg common.Config) common.Config {
+	f.test.Helper()
+	f.prometheusServer = f.prometheus.serve()
+	f.test.Cleanup(f.prometheusServer.Close)
+	cfg.Controller.TelemetryEndpoint = f.prometheusServer.URL + "/data"
+
+	contents, err := os.ReadFile(cfg.Monitor.Profile.Queries)
+	if err != nil {
+		f.test.Fatalf("read telemetry queries: %v", err)
 	}
-	if !ready {
-		f.test.Errorf("Failed to reach prometheus dummy web server!")
+	var queries map[string]map[string]string
+	if err := json.Unmarshal(contents, &queries); err != nil {
+		f.test.Fatalf("parse telemetry queries: %v", err)
+	}
+	for _, query := range queries {
+		query["endpoint"] = f.prometheusServer.URL + "/query"
+	}
+	contents, err = json.Marshal(queries)
+	if err != nil {
+		f.test.Fatalf("marshal telemetry queries: %v", err)
+	}
+	cfg.Monitor.Profile.Queries = filepath.Join(f.test.TempDir(), "queries.json")
+	if err := os.WriteFile(cfg.Monitor.Profile.Queries, contents, 0600); err != nil {
+		f.test.Fatalf("write telemetry queries: %v", err)
+	}
+	return cfg
+}
+
+// checkPrometheus checks the fixture server after its listener has been started.
+func (f *testFixture) checkPrometheus() {
+	f.test.Helper()
+	client := &http.Client{Timeout: time.Second}
+	response, err := client.Get(f.prometheusServer.URL + "/query")
+	if err != nil {
+		f.test.Fatalf("reach telemetry fixture: %v", err)
+	}
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			f.test.Errorf("close telemetry response: %v", err)
+		}
+	}()
+	if response.StatusCode != http.StatusOK {
+		f.test.Fatalf("telemetry fixture returned %s", response.Status)
 	}
 }
 
@@ -286,6 +304,7 @@ func (f *testFixture) newTestSetup(env testEnvironment, stopper chan struct{}) c
 	f.ticker = make(chan planEvent)
 	f.tracer = fileTracer{ch: f.ticker, data: effects, indexer: indexer, indexerMutex: &sync.RWMutex{}}
 	f.prometheus = prometheusDummy{valLock: &sync.RWMutex{}, vals: make(map[string]float64)}
+	cfg := f.startPrometheus(*env.defaults)
 	f.k8sClient = k8sFake.NewSimpleClientset(f.objects...)
 	f.intentClient = fake.NewSimpleClientset(f.objects...)
 	fakeWatch := watch.NewFake()
@@ -314,16 +333,16 @@ func (f *testFixture) newTestSetup(env testEnvironment, stopper chan struct{}) c
 		actuatorList = append(actuatorList, result.(actuators.Actuator))
 	}
 	f.actuators = actuatorList
-	plnr := astar.NewAPlanner(actuatorList, *env.defaults)
+	plnr := astar.NewAPlanner(actuatorList, cfg)
 	defer plnr.Stop()
 
 	// intent controller...
-	ctlr := controller.NewController(*env.defaults, f.tracer, f.k8sClient, f.k8sInformer.Core().V1().Pods())
+	ctlr := controller.NewController(cfg, f.tracer, f.k8sClient, f.k8sInformer.Core().V1().Pods())
 	ctlr.SetPlanner(plnr)
 	go ctlr.Run(1, stopper)
 
 	// profile monitor...
-	profileMonitor := controller.NewKPIProfileMonitor(env.defaults.Monitor, f.intentClient, f.intentInformer.Ido().V1alpha1().KPIProfiles(), ctlr.UpdateProfile())
+	profileMonitor := controller.NewKPIProfileMonitor(cfg.Monitor, f.intentClient, f.intentInformer.Ido().V1alpha1().KPIProfiles(), ctlr.UpdateProfile())
 	go profileMonitor.Run(1, stopper)
 
 	// intent monitor...
@@ -333,9 +352,6 @@ func (f *testFixture) newTestSetup(env testEnvironment, stopper chan struct{}) c
 	// pod monitor...
 	podMonitor := controller.NewPodMonitor(f.k8sClient, f.k8sInformer.Core().V1().Pods(), ctlr.UpdatePodError())
 	go podMonitor.Run(1, stopper)
-
-	// start a prometheus dummy and run the framework
-	f.prometheusServer = f.prometheus.serve()
 
 	f.k8sInformer.Start(ctx.Done())
 	f.intentInformer.Start(ctx.Done())
@@ -676,11 +692,14 @@ func comparePlans(oldPlanSet []map[string]interface{}, newActions []planner.Acti
 
 // runTrace tries to retrace a single trace.
 func runTrace(env testEnvironment, t *testing.T, callback func([]actuators.Actuator)) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	f := newTestFixture(t)
 	stopChannel := make(chan struct{})
 	defer close(stopChannel)
 
 	cancel := f.newTestSetup(env, stopChannel)
+	defer cancel()
 
 	events := parseTrace(env.eventsFilename)
 	// We'll use the first entry in the trace to set up the system.
@@ -711,18 +730,12 @@ func runTrace(env testEnvironment, t *testing.T, callback func([]actuators.Actua
 	if callback != nil {
 		callback(f.actuators)
 	}
-
-	// cleanup telemetry stuff
-	err := f.prometheusServer.Shutdown(context.TODO())
-	if err != nil {
-		klog.Errorf("Error while shutdown of prometheus server: %v", err)
-	}
-	stopChannel <- struct{}{}
-	cancel()
 }
 
 // TestTracesForSanity checks if various set of traces work.
 func TestTracesForSanity(t *testing.T) {
+	t.Setenv("IDO_PLUGIN_AUTH_TOKEN", "test-token")
+	testutil.ConfigurePluginTLS(t)
 	defaultsConfig, err1 := common.LoadConfig("traces/defaults.json", func() interface{} {
 		return &common.Config{}
 	})

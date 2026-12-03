@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/intel/intent-driven-orchestration/pkg/common"
@@ -32,19 +33,41 @@ type MongoTracer struct {
 	client *mongo.Client
 }
 
-// NewMongoTracer initializes a new tracer.
+// mongoClientOptions gives Go clients the same Secret-supplied URI as analytics.
+// A credentialless configuration must never silently enable a trusted model reader.
+func mongoClientOptions(mongoURI string) (*options.ClientOptions, error) {
+	if secretURI := os.Getenv("MONGO_URL"); secretURI != "" {
+		mongoURI = secretURI
+	}
+	opts := options.Client().ApplyURI(mongoURI)
+	if err := opts.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid MongoDB configuration")
+	}
+	if opts.Auth == nil || opts.Auth.Username == "" || !opts.Auth.PasswordSet || opts.Auth.Password == "" {
+		return nil, fmt.Errorf("MongoDB credentials are required; configure MONGO_URL from a Secret")
+	}
+	return opts, nil
+}
+
+// NewMongoTracer initializes an authenticated knowledge-base client. Failure
+// leaves tracing and model reads disabled; there is no unauthenticated fallback.
 func NewMongoTracer(mongoURI string) *MongoTracer {
-	mongoOptions := options.Client().ApplyURI(mongoURI)
-	client, err := mongo.Connect(context.TODO(), mongoOptions)
+	mongoOptions, err := mongoClientOptions(mongoURI)
 	if err != nil {
-		klog.Errorf("Could not connect to Mongo DB: %s", err)
+		klog.Error(err)
 		return &MongoTracer{nil}
 	}
-	if mongoURI != MongoURIForTesting {
-		if err := client.Ping(context.TODO(), readpref.Primary()); err != nil {
-			klog.Errorf("Could not ping Mongo DB: %s", err)
-			return &MongoTracer{nil}
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(ctx, mongoOptions)
+	if err != nil {
+		klog.Error("Could not initialize authenticated MongoDB client")
+		return &MongoTracer{nil}
+	}
+	if err := client.Ping(ctx, readpref.Primary()); err != nil {
+		_ = client.Disconnect(context.Background())
+		klog.Error("Could not authenticate/connect to MongoDB")
+		return &MongoTracer{nil}
 	}
 	return &MongoTracer{client}
 }

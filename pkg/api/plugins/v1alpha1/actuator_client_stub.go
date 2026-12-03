@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -10,7 +11,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"k8s.io/klog/v2"
 
@@ -23,6 +23,7 @@ import (
 type ActuatorClientStub struct {
 	actuators.Actuator
 	pluginInfo PInfo
+	authToken  string
 	client     protobufs.ActuatorPluginClient
 	clientConn *grpc.ClientConn
 	stopTime   time.Time
@@ -31,11 +32,23 @@ type ActuatorClientStub struct {
 }
 
 // newActuatorClientStub creates new client stub for actuator plugins
-func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int) (*ActuatorClientStub, error) {
+func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int, authToken string) (*ActuatorClientStub, error) {
 	klog.V(2).Infof("Connecting to plugin endpoint: %s.", pInfo.Endpoint)
 
+	tlsCredentials, err := pluginTLSCredentials()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(numberOfRetries+1)*5*time.Second)
+	defer cancel()
 	// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-	conn, err := grpc.Dial(pInfo.Endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	conn, err := grpc.DialContext(ctx,
+		pInfo.Endpoint,
+		grpc.WithTransportCredentials(tlsCredentials),
+		grpc.WithBlock(),
+		grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(authToken)),
+		grpc.WithStreamInterceptor(pluginAuthStreamClientInterceptor(authToken)),
+	)
 	if err != nil {
 		klog.ErrorS(err, "Cannot connect to actuator plugin endpoint: ", pInfo.Endpoint)
 	}
@@ -43,7 +56,13 @@ func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int) (*A
 	for retries > 0 && err != nil && (conn == nil || conn.GetState() != connectivity.Ready) {
 		time.Sleep(5 * time.Second) // TODO: make configurable.
 		// nolint:staticcheck // SA1019: grpc.Dial is deprecated — but supported in 1.0; for GRPC 2.0 we'll need to check if the connection is ready.
-		conn, err = grpc.Dial(pInfo.Endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+		conn, err = grpc.DialContext(ctx,
+			pInfo.Endpoint,
+			grpc.WithTransportCredentials(tlsCredentials),
+			grpc.WithBlock(),
+			grpc.WithUnaryInterceptor(pluginAuthUnaryClientInterceptor(authToken)),
+			grpc.WithStreamInterceptor(pluginAuthStreamClientInterceptor(authToken)),
+		)
 		if err != nil {
 			klog.ErrorS(err, "Cannot connect to actuator plugin endpoint: ", pInfo.Endpoint)
 		}
@@ -54,6 +73,7 @@ func newActuatorClientStub(pInfo *protobufs.PluginInfo, numberOfRetries int) (*A
 	}
 	return &ActuatorClientStub{
 		pluginInfo: toPInfo(pInfo),
+		authToken:  authToken,
 		client:     protobufs.NewActuatorPluginClient(conn),
 		clientConn: conn,
 	}, nil
@@ -166,56 +186,47 @@ func toGrpcActions(actions []planner.Action) []*protobufs.Action {
 	return res
 }
 
-// getNextStateResponse unpacks the given nextState response and return the results of the rpc
-func getNextStateResponse(r *protobufs.NextStateResponse) ([]common.State, []float64, []planner.Action) {
+// getNextStateResponse unpacks the given nextState response and returns only actions owned by the registered plugin.
+func getNextStateResponse(r *protobufs.NextStateResponse, allowedActionName string) ([]common.State, []float64, []planner.Action) {
 	var states []common.State
-	for _, v := range r.States {
-		s := common.State{
-			Intent: common.Intent{
-				Key:        v.Intent.Key,
-				Priority:   v.Intent.Priority,
-				TargetKey:  v.Intent.TargetKey,
-				TargetKind: v.Intent.TargetKind,
-				Objectives: v.Intent.Objectives,
-			},
-			CurrentPods: make(map[string]common.PodState),
-			CurrentData: make(map[string]map[string]float64),
-			Resources:   make(map[string]int64),
-			Annotations: make(map[string]string),
+	var utilities []float64
+	var actions []planner.Action
+	if r == nil || len(r.States) != len(r.Utilities) || len(r.States) != len(r.Actions) {
+		return nil, nil, nil
+	}
+	for i, action := range r.Actions {
+		state := r.States[i]
+		if action == nil || action.Name != allowedActionName || action.Properties == nil || state == nil || state.Intent == nil || math.IsNaN(r.Utilities[i]) || math.IsInf(r.Utilities[i], 0) {
+			continue
 		}
-		for kp, vp := range v.CurrentPods {
-			s.CurrentPods[kp] = common.PodState{
-				Availability: vp.Availability,
-				NodeName:     vp.NodeName,
-				State:        vp.State,
-				QoSClass:     vp.QosClass,
+		valid := true
+		for _, pod := range state.CurrentPods {
+			if pod == nil {
+				valid = false
 			}
 		}
-		for kd, vd := range v.CurrentData {
-			s.CurrentData[kd] = vd.Data
+		for _, data := range state.CurrentData {
+			if data == nil {
+				valid = false
+			}
 		}
-		for kd, vd := range v.Resources {
-			s.Resources[kd] = vd
+		if !valid {
+			continue
 		}
-		for kd, vd := range v.Annotations {
-			s.Annotations[kd] = vd
+		var properties interface{}
+		switch action.Properties.Type {
+		case protobufs.PropertyType_INT_PROPERTY:
+			properties = action.Properties.IntProperties
+		case protobufs.PropertyType_STRING_PROPERTY:
+			properties = action.Properties.StrProperties
+		default:
+			continue
 		}
-		states = append(states, s)
+		states = append(states, *toState(state))
+		utilities = append(utilities, r.Utilities[i])
+		actions = append(actions, planner.Action{Name: action.Name, Properties: properties})
 	}
-	var a []planner.Action
-	for _, v := range r.Actions {
-		var p interface{}
-		if v.Properties.Type == protobufs.PropertyType_INT_PROPERTY {
-			p = v.Properties.IntProperties
-		} else {
-			p = v.Properties.StrProperties
-		}
-		a = append(a, planner.Action{
-			Name:       v.Name,
-			Properties: p,
-		})
-	}
-	return states, r.Utilities, a
+	return states, utilities, actions
 }
 
 // getPerformRequest create a new grpc request for the perform function
@@ -286,7 +297,7 @@ func (a *ActuatorClientStub) NextState(state *common.State, goal *common.State, 
 		return nil, nil, nil
 	}
 
-	return getNextStateResponse(response)
+	return getNextStateResponse(response, a.pluginInfo.Name)
 }
 
 // Perform triggers Perform RPC to plugin
